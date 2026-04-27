@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>素材快速搜索</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: #1a1a2e;
+      color: #eee;
+      min-height: 100vh;
+      padding: 20px;
+    }
+    .container { max-width: 1000px; margin: 0 auto; }
+    h1 {
+      text-align: center;
+      margin-bottom: 20px;
+      color: #00d4ff;
+      font-size: 24px;
+    }
+    .search-box {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 20px;
+    }
+    input {
+      flex: 1;
+      padding: 12px 16px;
+      font-size: 16px;
+      border: 2px solid #333;
+      border-radius: 8px;
+      background: #16213e;
+      color: #fff;
+      outline: none;
+    }
+    input:focus { border-color: #00d4ff; }
+    button {
+      padding: 12px 24px;
+      font-size: 16px;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      background: #00d4ff;
+      color: #1a1a2e;
+      font-weight: bold;
+    }
+    button:hover { background: #00b8db; }
+    .results { margin-top: 10px; }
+    .result-item {
+      background: #16213e;
+      padding: 12px 16px;
+      margin-bottom: 8px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    .result-item:hover { background: #1f2b47; }
+    .result-name { color: #00d4ff; font-weight: 500; margin-bottom: 4px; word-break: break-all; }
+    .result-path { color: #888; font-size: 13px; word-break: break-all; }
+    .result-meta { color: #666; font-size: 12px; margin-top: 4px; }
+    .count {
+      text-align: center;
+      color: #666;
+      margin-bottom: 16px;
+      font-size: 14px;
+    }
+    .loading {
+      text-align: center;
+      color: #666;
+      padding: 40px;
+    }
+    .hint {
+      text-align: center;
+      color: #555;
+      padding: 40px;
+      font-size: 14px;
+    }
+    .error {
+      background: #3d1f1f;
+      color: #ff6b6b;
+      padding: 12px;
+      border-radius: 8px;
+      margin-bottom: 16px;
+    }
+    .copy-msg {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #00d4ff;
+      color: #1a1a2e;
+      padding: 10px 20px;
+      border-radius: 20px;
+      font-size: 14px;
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+    .copy-msg.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>素材快速搜索</h1>
+    <div class="search-box">
+      <input type="text" id="searchInput" placeholder="输入搜索关键词，如：滇池、专题片..." autofocus>
+      <button onclick="doSearch()">搜索</button>
+    </div>
+    <div id="count" class="count"></div>
+    <div id="results" class="results"></div>
+  </div>
+  <div id="copyMsg" class="copy-msg">路径已复制</div>
+
+  <script>
+    const EVERYTHING_URL = 'http://localhost:8080/';
+
+    function formatSize(bytes) {
+      if (!bytes && bytes !== 0) return '';
+      bytes = parseInt(bytes);
+      if (bytes < 1024) return bytes + ' B';
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+      if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+      return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    }
+
+    function formatDate(dateStr) {
+      if (!dateStr) return '';
+      try {
+        return new Date(dateStr).toLocaleDateString('zh-CN');
+      } catch { return dateStr; }
+    }
+
+    function escapeHtml(text) {
+      const div = document.createElement('div');
+      div.textContent = text;
+      return div.innerHTML;
+    }
+
+    function doSearch() {
+      const query = document.getElementById('searchInput').value.trim();
+      if (!query) return;
+
+      const resultsDiv = document.getElementById('results');
+      const countDiv = document.getElementById('count');
+      countDiv.textContent = '搜索中...';
+      resultsDiv.innerHTML = '<div class="loading">正在搜索...</div>';
+
+      // Using Everything's HTTP interface which returns HTML
+      fetch(EVERYTHING_URL + '?search=' + encodeURIComponent(query) + '&path_column=1&size_column=1&date_column=1')
+        .then(response => response.text())
+        .then(html => {
+          const parser = new DOMParser();
+          const doc = parser.parseFromString(html, 'text/html');
+          const rows = doc.querySelectorAll('table tr:not(.lineshadow)');
+          const results = [];
+
+          rows.forEach(row => {
+            const cells = row.querySelectorAll('td');
+            if (cells.length >= 2) {
+              const nameLink = cells[0].querySelector('a');
+              const pathLink = cells[1].querySelector('a');
+              if (nameLink && pathLink) {
+                const name = nameLink.textContent.trim();
+                const path = pathLink.textContent.trim();
+                if (name && path && !name.includes('名称')) {
+                  results.push({
+                    name: name,
+                    path: path,
+                    size: cells[2] ? cells[2].textContent.trim() : '',
+                    date: cells[3] ? cells[3].textContent.trim() : ''
+                  });
+                }
+              }
+            }
+          });
+
+          displayResults(results, query);
+        })
+        .catch(err => {
+          resultsDiv.innerHTML = '<div class="error">搜索失败：' + escapeHtml(err.message) + '</div>';
+          countDiv.textContent = '';
+        });
+    }
+
+    function displayResults(results, query) {
+      const resultsDiv = document.getElementById('results');
+      const countDiv = document.getElementById('count');
+
+      if (results.length === 0) {
+        countDiv.textContent = '未找到与 "' + query + '" 相关的结果';
+        resultsDiv.innerHTML = '<div class="hint">尝试不同的关键词，或检查 Everything HTTP 服务器是否运行中</div>';
+        return;
+      }
+
+      countDiv.textContent = '找到 ' + results.length + ' 个结果';
+
+      resultsDiv.innerHTML = results.map(r => `
+        <div class="result-item" onclick="copyPath('${escapeHtml(r.path).replace(/'/g, "\\'")}')">
+          <div class="result-name">${escapeHtml(r.name)}</div>
+          <div class="result-path">${escapeHtml(r.path)}</div>
+          ${r.size || r.date ? `<div class="result-meta">${r.size} ${r.date}</div>` : ''}
+        </div>
+      `).join('');
+    }
+
+    function copyPath(path) {
+      navigator.clipboard.writeText(path).then(() => {
+        const msg = document.getElementById('copyMsg');
+        msg.classList.add('show');
+        setTimeout(() => msg.classList.remove('show'), 1500);
+      });
+    }
+
+    document.getElementById('searchInput').addEventListener('keydown', e => {
+      if (e.key === 'Enter') doSearch();
+    });
+
+    // Focus on load
+    window.onload = () => document.getElementById('searchInput').focus();
+  </script>
+</body>
+</html>
